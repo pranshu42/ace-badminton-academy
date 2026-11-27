@@ -143,7 +143,8 @@ def login_screen():
                     p = client.table('profiles').select('*').eq('id', result.user.id).single().execute().data
                     st.session_state.user = p
                     st.rerun()
-                except Exception as e: st.error('Login नहीं हुआ। Member ID / Mobile और password जाँचें।')
+                except Exception as e:
+    st.error(f"Login में असली समस्या: {str(e)}")
     with tab2:
         st.info('नया अकाउंट बनाते समय सही Membership Type चुनें। Member ID Admin द्वारा allot की जा सकती है।')
         typ = st.selectbox('Account type', ['Pay & Play', 'Court Membership', 'Monthly Membership'])
