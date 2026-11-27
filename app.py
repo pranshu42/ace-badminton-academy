@@ -13,7 +13,7 @@ GOLD = '#F28C45'
 INK = '#182B28'
 
 st.set_page_config(page_title='ACE Badminton Academy', page_icon='🏸', layout='wide')
-st.markdown(f\'''<style>
+st.markdown(f'''<style>
 :root {{
   color-scheme: light;
   --ace-primary:{NAVY}; --ace-accent:{GOLD}; --ace-ink:{INK};
@@ -61,7 +61,7 @@ div.stButton>button:hover {{background:#1B5148 !important; color:#FFFFFF !import
  .block-container {{padding:1rem .8rem 2rem .8rem;}}
  .ace-brand {{padding:14px; gap:10px;}}
 }}
-</style>\''', unsafe_allow_html=True)
+</style>''', unsafe_allow_html=True)
 
 
 
