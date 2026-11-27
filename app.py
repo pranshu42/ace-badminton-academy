@@ -8,47 +8,61 @@ import pandas as pd
 APP_DIR = Path(__file__).parent
 TZ = ZoneInfo('Asia/Kolkata')
 COURTS = [f'C{i}' for i in range(1, 7)]
-NAVY = '#071B36'
-GOLD = '#D9B45B'
+NAVY = '#123B35'
+GOLD = '#F28C45'
+INK = '#182B28'
 
 st.set_page_config(page_title='ACE Badminton Academy', page_icon='🏸', layout='wide')
-st.markdown(f'''<style>
-:root {{ --ace-navy:{NAVY}; --ace-gold:{GOLD}; --ace-ink:#17263c; --ace-muted:#64748b; }}
-.stApp {{background:linear-gradient(180deg,#f8fafc 0%,#eef2f8 100%); color:var(--ace-ink);}}
-[data-testid="stAppViewContainer"] {{background:transparent;}}
-[data-testid="stHeader"] {{background:rgba(248,250,252,.92);}}
-.block-container {{max-width:1180px; padding-top:2rem; padding-bottom:3rem;}}
-h1,h2,h3,h4,h5,h6,p,li,label,.stMarkdown {{color:var(--ace-ink);}}
-h1,h2,h3 {{letter-spacing:-.025em;}}
-section[data-testid="stSidebar"] {{background:linear-gradient(180deg,#06172d 0%,#102d50 100%); border-right:1px solid rgba(217,180,91,.35);}}
-section[data-testid="stSidebar"] * {{color:#f8fafc !important;}}
-section[data-testid="stSidebar"] [data-testid="stRadio"] label {{background:rgba(255,255,255,.07); border:1px solid rgba(255,255,255,.08); border-radius:10px; padding:8px 10px; margin:4px 0;}}
-div.stButton>button, div.stDownloadButton>button {{background:linear-gradient(135deg,{NAVY},#12365e); color:#fff; border:1px solid {GOLD}; border-radius:12px; min-height:2.75rem; font-weight:650; box-shadow:0 5px 14px rgba(7,27,54,.12); transition:all .18s ease;}}
-div.stButton>button:hover, div.stDownloadButton>button:hover {{background:#173e69; border-color:#e8c875; color:#fff; transform:translateY(-1px);}}
-.stTextInput input,.stTextArea textarea,.stNumberInput input,.stDateInput input,.stTimeInput input {{border:1px solid #d5deea; border-radius:10px; background:#fff; color:#17263c;}}
-[data-baseweb="select"] > div {{border-radius:10px; border-color:#d5deea; background:#fff;}}
-[data-testid="stMetric"] {{background:#fff; border:1px solid #e3e9f2; border-radius:15px; padding:16px 18px; box-shadow:0 5px 18px rgba(15,35,60,.045);}}
-[data-testid="stMetricLabel"] p {{color:#64748b !important; font-weight:600;}}
-[data-testid="stMetricValue"] {{color:{NAVY}; font-weight:800;}}
-[data-testid="stTabs"] [data-baseweb="tab-list"] {{gap:8px; border-bottom:1px solid #dce4ef;}}
-[data-testid="stTabs"] button[role="tab"] {{border-radius:10px 10px 0 0; padding:10px 16px; color:#475569;}}
-[data-testid="stTabs"] button[aria-selected="true"] {{color:{NAVY}; border-bottom:3px solid {GOLD}; font-weight:750;}}
-[data-testid="stDataFrame"],[data-testid="stTable"] {{background:#fff; border:1px solid #e3e9f2; border-radius:12px; overflow:hidden;}}
-[data-testid="stAlert"] {{border-radius:12px;}}
-hr {{border-color:#e2e8f0;}}
-.ace-brand {{display:flex; align-items:center; gap:18px; padding:18px 22px; margin-bottom:22px; background:linear-gradient(110deg,#071b36 0%,#12365e 72%,#1b426c 100%); border:1px solid rgba(217,180,91,.55); border-radius:18px; box-shadow:0 12px 30px rgba(7,27,54,.12);}}
-.ace-brand h1 {{color:#fff !important; margin:0; font-size:clamp(1.35rem,3vw,2.1rem); font-weight:850; letter-spacing:.04em;}}
-.ace-brand p {{color:#e7edf5 !important; margin:5px 0 0 0; font-size:.95rem;}}
-.ace-kicker {{color:#d9b45b !important; text-transform:uppercase; letter-spacing:.16em; font-size:.72rem; font-weight:800;}}
-.ace-section {{background:#fff; border:1px solid #e3e9f2; border-radius:15px; padding:16px 18px;}}
-.ace-title {{color:{NAVY};font-weight:850;letter-spacing:.3px;}}
-.small-note {{color:#657184;font-size:13px;}}
-@media (max-width: 700px) {{
- .block-container {{padding:1rem .8rem 2rem .8rem;}}
- .ace-brand {{padding:14px; gap:12px; border-radius:14px;}}
- .ace-brand img {{max-width:72px !important;}}
+st.markdown(f\'''<style>
+:root {{
+  color-scheme: light;
+  --ace-primary:{NAVY}; --ace-accent:{GOLD}; --ace-ink:{INK};
 }}
-</style>''', unsafe_allow_html=True)
+html, body, [data-testid="stAppViewContainer"], .stApp {{
+  background:#F7FAF8 !important; color:{INK} !important;
+}}
+[data-testid="stHeader"] {{background:rgba(247,250,248,.96) !important;}}
+.block-container {{max-width:1180px; padding-top:1.5rem; padding-bottom:3rem;}}
+/* Force readable dark text across Streamlit widgets, including inherited dark themes */
+[data-testid="stAppViewContainer"] *:not(svg):not(path) {{color:{INK};}}
+h1,h2,h3,h4,h5,h6,p,li,label,.stMarkdown,.stCaption {{color:{INK} !important;}}
+[data-testid="stWidgetLabel"] p, [data-testid="stWidgetLabel"] label {{color:{INK} !important;}}
+section[data-testid="stSidebar"] {{background:linear-gradient(180deg,#123B35 0%,#1B5148 100%) !important;}}
+section[data-testid="stSidebar"] * {{color:#FFFFFF !important;}}
+div.stButton>button, div.stDownloadButton>button {{
+  background:{NAVY} !important; color:#FFFFFF !important;
+  border:2px solid {GOLD} !important; border-radius:12px !important;
+  min-height:2.8rem; font-weight:700;
+}}
+div.stButton>button p, div.stButton>button span {{color:#FFFFFF !important;}}
+div.stButton>button:hover {{background:#1B5148 !important; color:#FFFFFF !important;}}
+.stTextInput input,.stTextArea textarea,.stNumberInput input,.stDateInput input,.stTimeInput input {{
+  background:#FFFFFF !important; color:#182B28 !important;
+  -webkit-text-fill-color:#182B28 !important; border:1px solid #B8CBC5 !important;
+  border-radius:10px !important;
+}}
+[data-baseweb="select"] > div {{background:#FFFFFF !important; color:#182B28 !important; border-color:#B8CBC5 !important;}}
+[data-baseweb="select"] input {{color:#182B28 !important;}}
+[data-testid="stRadio"] label, [data-testid="stCheckbox"] label {{color:{INK} !important;}}
+[data-testid="stMetric"] {{background:#FFFFFF; border:1px solid #DCE8E3; border-radius:14px; padding:15px;}}
+[data-testid="stMetricLabel"] p {{color:#526B64 !important;}}
+[data-testid="stMetricValue"] {{color:{NAVY} !important; font-weight:800;}}
+[data-testid="stTabs"] button[role="tab"] {{color:#36534B !important;}}
+[data-testid="stTabs"] button[aria-selected="true"] {{color:{NAVY} !important; border-bottom:3px solid {GOLD} !important; font-weight:750;}}
+[data-testid="stAlert"] {{border-radius:12px;}}
+.ace-brand {{display:flex; align-items:center; gap:16px; padding:18px 20px; margin-bottom:20px;
+ background:linear-gradient(110deg,#123B35 0%,#1B5148 75%,#24665A 100%);
+ border:1px solid {GOLD}; border-radius:16px; box-shadow:0 8px 22px rgba(18,59,53,.12);}}
+.ace-brand h1 {{color:#FFFFFF !important; margin:0; font-size:clamp(1.25rem,3vw,2rem); font-weight:850;}}
+.ace-brand p {{color:#F2F7F4 !important; margin:5px 0 0 0;}}
+.ace-kicker {{color:#FFC18F !important; text-transform:uppercase; letter-spacing:.14em; font-size:.72rem; font-weight:800;}}
+.ace-title {{color:{NAVY} !important; font-weight:850;}}
+@media (max-width:700px) {{
+ .block-container {{padding:1rem .8rem 2rem .8rem;}}
+ .ace-brand {{padding:14px; gap:10px;}}
+}}
+</style>\''', unsafe_allow_html=True)
+
 
 
 def get_client():
