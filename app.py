@@ -13,12 +13,41 @@ GOLD = '#D9B45B'
 
 st.set_page_config(page_title='ACE Badminton Academy', page_icon='🏸', layout='wide')
 st.markdown(f'''<style>
-.stApp {{background:#f5f7fb;}}
-section[data-testid="stSidebar"] {{background:{NAVY};}}
-section[data-testid="stSidebar"] * {{color:white !important;}}
-div.stButton>button {{background:{NAVY};color:white;border:1px solid {GOLD};border-radius:9px;}}
-.ace-title {{color:{NAVY};font-weight:800;letter-spacing:.3px;}}
+:root {{ --ace-navy:{NAVY}; --ace-gold:{GOLD}; --ace-ink:#17263c; --ace-muted:#64748b; }}
+.stApp {{background:linear-gradient(180deg,#f8fafc 0%,#eef2f8 100%); color:var(--ace-ink);}}
+[data-testid="stAppViewContainer"] {{background:transparent;}}
+[data-testid="stHeader"] {{background:rgba(248,250,252,.92);}}
+.block-container {{max-width:1180px; padding-top:2rem; padding-bottom:3rem;}}
+h1,h2,h3,h4,h5,h6,p,li,label,.stMarkdown {{color:var(--ace-ink);}}
+h1,h2,h3 {{letter-spacing:-.025em;}}
+section[data-testid="stSidebar"] {{background:linear-gradient(180deg,#06172d 0%,#102d50 100%); border-right:1px solid rgba(217,180,91,.35);}}
+section[data-testid="stSidebar"] * {{color:#f8fafc !important;}}
+section[data-testid="stSidebar"] [data-testid="stRadio"] label {{background:rgba(255,255,255,.07); border:1px solid rgba(255,255,255,.08); border-radius:10px; padding:8px 10px; margin:4px 0;}}
+div.stButton>button, div.stDownloadButton>button {{background:linear-gradient(135deg,{NAVY},#12365e); color:#fff; border:1px solid {GOLD}; border-radius:12px; min-height:2.75rem; font-weight:650; box-shadow:0 5px 14px rgba(7,27,54,.12); transition:all .18s ease;}}
+div.stButton>button:hover, div.stDownloadButton>button:hover {{background:#173e69; border-color:#e8c875; color:#fff; transform:translateY(-1px);}}
+.stTextInput input,.stTextArea textarea,.stNumberInput input,.stDateInput input,.stTimeInput input {{border:1px solid #d5deea; border-radius:10px; background:#fff; color:#17263c;}}
+[data-baseweb="select"] > div {{border-radius:10px; border-color:#d5deea; background:#fff;}}
+[data-testid="stMetric"] {{background:#fff; border:1px solid #e3e9f2; border-radius:15px; padding:16px 18px; box-shadow:0 5px 18px rgba(15,35,60,.045);}}
+[data-testid="stMetricLabel"] p {{color:#64748b !important; font-weight:600;}}
+[data-testid="stMetricValue"] {{color:{NAVY}; font-weight:800;}}
+[data-testid="stTabs"] [data-baseweb="tab-list"] {{gap:8px; border-bottom:1px solid #dce4ef;}}
+[data-testid="stTabs"] button[role="tab"] {{border-radius:10px 10px 0 0; padding:10px 16px; color:#475569;}}
+[data-testid="stTabs"] button[aria-selected="true"] {{color:{NAVY}; border-bottom:3px solid {GOLD}; font-weight:750;}}
+[data-testid="stDataFrame"],[data-testid="stTable"] {{background:#fff; border:1px solid #e3e9f2; border-radius:12px; overflow:hidden;}}
+[data-testid="stAlert"] {{border-radius:12px;}}
+hr {{border-color:#e2e8f0;}}
+.ace-brand {{display:flex; align-items:center; gap:18px; padding:18px 22px; margin-bottom:22px; background:linear-gradient(110deg,#071b36 0%,#12365e 72%,#1b426c 100%); border:1px solid rgba(217,180,91,.55); border-radius:18px; box-shadow:0 12px 30px rgba(7,27,54,.12);}}
+.ace-brand h1 {{color:#fff !important; margin:0; font-size:clamp(1.35rem,3vw,2.1rem); font-weight:850; letter-spacing:.04em;}}
+.ace-brand p {{color:#e7edf5 !important; margin:5px 0 0 0; font-size:.95rem;}}
+.ace-kicker {{color:#d9b45b !important; text-transform:uppercase; letter-spacing:.16em; font-size:.72rem; font-weight:800;}}
+.ace-section {{background:#fff; border:1px solid #e3e9f2; border-radius:15px; padding:16px 18px;}}
+.ace-title {{color:{NAVY};font-weight:850;letter-spacing:.3px;}}
 .small-note {{color:#657184;font-size:13px;}}
+@media (max-width: 700px) {{
+ .block-container {{padding:1rem .8rem 2rem .8rem;}}
+ .ace-brand {{padding:14px; gap:12px; border-radius:14px;}}
+ .ace-brand img {{max-width:72px !important;}}
+}}
 </style>''', unsafe_allow_html=True)
 
 
@@ -38,12 +67,22 @@ def db():
 
 def logo_header():
     logo = APP_DIR / 'assets' / 'ace_logo.png'
-    c1, c2 = st.columns([1, 5])
+    c1, c2 = st.columns([1, 5], vertical_alignment='center')
     with c1:
-        if logo.exists(): st.image(str(logo), width=105)
+        if logo.exists():
+            st.image(str(logo), width=105)
+        else:
+            st.markdown('🏸')
     with c2:
-        st.markdown('<h1 class="ace-title">ACE BADMINTON ACADEMY</h1>', unsafe_allow_html=True)
-        st.caption('Court booking • Membership • Pay & Play')
+        st.markdown('''
+        <div class="ace-brand">
+          <div>
+            <div class="ace-kicker">Train • Play • Achieve</div>
+            <h1>ACE BADMINTON ACADEMY</h1>
+            <p>Smart Court Booking · Membership · Pay &amp; Play</p>
+          </div>
+        </div>
+        ''', unsafe_allow_html=True)
 
 
 def money(v):
@@ -65,8 +104,8 @@ def sign_out():
 
 def login_screen():
     logo_header()
-    st.markdown('### Login / नया अकाउंट')
-    tab1, tab2 = st.tabs(['Login', 'New Member Registration'])
+    st.markdown('<h2 style="text-align:center;color:#071B36;margin-bottom:4px">Welcome to ACE Academy</h2><p style="text-align:center;color:#64748b;margin-top:0">अपने अकाउंट में Login करें या नया Member अकाउंट बनाएँ</p>', unsafe_allow_html=True)
+    tab1, tab2 = st.tabs(['🔐 Login', '✨ New Member Registration'])
     with tab1:
         kind = st.radio('Login type', ['Admin / Staff', 'Monthly / Court Member', 'Pay & Play'], horizontal=False)
         login = st.text_input('Admin email' if kind == 'Admin / Staff' else ('Mobile number' if kind == 'Pay & Play' else 'Member ID'))
