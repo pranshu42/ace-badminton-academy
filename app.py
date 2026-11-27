@@ -93,10 +93,14 @@ def save_auth_cookies(session):
     try:
         cookies = cookie_manager()
         # Refresh token is required by Supabase to renew an expired access token.
-        cookies.set('ace_access_token', session.access_token, max_age=60 * 60 * 24 * 30)
-        cookies.set('ace_refresh_token', session.refresh_token, max_age=60 * 60 * 24 * 30)
-    except Exception:
-        pass
+        # CookieController.set() accepts name and value; avoid unsupported
+        # max_age kwargs, which can prevent both cookies from being written.
+        cookies.set('ace_access_token', session.access_token)
+        cookies.set('ace_refresh_token', session.refresh_token)
+        st.session_state['ace_cookie_save_status'] = 'सेव करने का आदेश भेज दिया गया'
+    except Exception as e:
+        # Keep the error visible for diagnosis without exposing token values.
+        st.session_state['ace_cookie_save_status'] = f'Cookie सेव नहीं हुई: {type(e).__name__}: {str(e)[:140]}'
 
 
 def clear_auth_cookies():
@@ -217,7 +221,6 @@ def login_screen():
                     result = client.auth.sign_in_with_password({'email': identity, 'password': password})
                     st.session_state.access_token = result.session.access_token
                     save_auth_cookies(result.session)
-                    st.info('Cookie Test: Login के समय Access और Refresh Cookie सेव करने का आदेश भेज दिया गया है। Refresh करके ऊपर का Cookie Test देखें।')
                     p = client.table('profiles').select('*').eq('id', result.user.id).single().execute().data
                     st.session_state.user = p
                     st.rerun()
@@ -620,6 +623,9 @@ def main():
         st.markdown('## ACE Academy')
         st.write(current_user().get('full_name','Member'))
         st.caption(current_user().get('role','member'))
+        cookie_status = st.session_state.get('ace_cookie_save_status')
+        if cookie_status:
+            st.caption(f'Login persistence: {cookie_status}')
         if st.button('Logout',use_container_width=True): sign_out()
         if is_admin():
             page=st.radio('Menu',['Dashboard','Court Booking','Admin Controls'])
