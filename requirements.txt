@@ -1,4 +1,1 @@
-streamlit>=1.40,<2
-supabase>=2.10,<3
-pandas>=2.2,<3
-Pillow>=10,<12
+streamlit>=1.32.0\nsupabase>=2.0.0\npandas>=2.0.0\nstreamlit-cookies-controller==0.0.4\n

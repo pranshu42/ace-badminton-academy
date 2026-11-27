@@ -4,6 +4,7 @@ from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 from pathlib import Path
 import pandas as pd
+from streamlit_cookies_controller import CookieController
 
 APP_DIR = Path(__file__).parent
 TZ = ZoneInfo('Asia/Kolkata')
@@ -79,6 +80,63 @@ def db():
     return st.session_state.supabase
 
 
+def cookie_manager():
+    # Browser cookies survive Streamlit reruns and page refreshes.
+    if 'ace_cookie_controller' not in st.session_state:
+        st.session_state.ace_cookie_controller = CookieController(key='ace_auth_cookies')
+    return st.session_state.ace_cookie_controller
+
+
+def save_auth_cookies(session):
+    if not session:
+        return
+    try:
+        cookies = cookie_manager()
+        # Refresh token is required by Supabase to renew an expired access token.
+        cookies.set('ace_access_token', session.access_token, max_age=60 * 60 * 24 * 30)
+        cookies.set('ace_refresh_token', session.refresh_token, max_age=60 * 60 * 24 * 30)
+    except Exception:
+        pass
+
+
+def clear_auth_cookies():
+    try:
+        cookies = cookie_manager()
+        cookies.remove('ace_access_token')
+        cookies.remove('ace_refresh_token')
+    except Exception:
+        pass
+
+
+def restore_login_from_cookie():
+    if current_user():
+        return True
+    try:
+        cookies = cookie_manager()
+        # Read cookies from the browser; controller initializes on first page load.
+        access_token = cookies.get('ace_access_token')
+        refresh_token = cookies.get('ace_refresh_token')
+        if not access_token or not refresh_token:
+            return False
+        client = db()
+        if not client:
+            return False
+        auth_result = client.auth.set_session(access_token, refresh_token)
+        session = getattr(auth_result, 'session', None)
+        if session:
+            st.session_state.access_token = session.access_token
+            save_auth_cookies(session)
+        user = getattr(auth_result, 'user', None)
+        if not user:
+            user = client.auth.get_user().user
+        profile = client.table('profiles').select('*').eq('id', user.id).single().execute().data
+        st.session_state.user = profile
+        return True
+    except Exception:
+        clear_auth_cookies()
+        return False
+
+
 def logo_header():
     logo = APP_DIR / 'assets' / 'ace_logo.png'
     c1, c2 = st.columns([1, 5], vertical_alignment='center')
@@ -109,6 +167,7 @@ def current_user(): return st.session_state.get('user')
 def is_admin(): return bool(current_user() and current_user().get('role') == 'admin')
 
 def sign_out():
+    clear_auth_cookies()
     try: db().auth.sign_out()
     except: pass
     for k in ['user','access_token','supabase']:
@@ -140,6 +199,7 @@ def login_screen():
                         identity = f'{identity}@member.aceacademy.in'
                     result = client.auth.sign_in_with_password({'email': identity, 'password': password})
                     st.session_state.access_token = result.session.access_token
+                    save_auth_cookies(result.session)
                     p = client.table('profiles').select('*').eq('id', result.user.id).single().execute().data
                     st.session_state.user = p
                     st.rerun()
@@ -523,6 +583,8 @@ def main():
         st.markdown('1. Supabase project बनाएँ।\n2. `supabase_setup.sql` को SQL Editor में पूरा Run करें।\n3. Streamlit Community Cloud → App → Settings → Secrets में `SUPABASE_URL` और `SUPABASE_ANON_KEY` डालें।\n4. Supabase Authentication में Email confirmations disable करें, क्योंकि इस app में email alias के जरिए Mobile/Member ID login है।\n5. पहला Admin Supabase Auth → Users में manually बनाएँ, फिर SQL Editor में `profiles` table पर उस user की `role` को `admin` करें।')
         st.code('SUPABASE_URL = "https://YOUR-PROJECT.supabase.co"\nSUPABASE_ANON_KEY = "YOUR-ANON-PUBLIC-KEY"',language='toml')
         return
+    if not current_user():
+        restore_login_from_cookie()
     if not current_user():
         login_screen(); return
     try:
