@@ -144,7 +144,7 @@ def login_screen():
                     st.session_state.user = p
                     st.rerun()
                 except Exception as e:
-    st.error(f"Login में असली समस्या: {str(e)}")
+                    st.error(f"Login में असली समस्या: {str(e)}")
     with tab2:
         st.info('नया अकाउंट बनाते समय सही Membership Type चुनें। Member ID Admin द्वारा allot की जा सकती है।')
         typ = st.selectbox('Account type', ['Pay & Play', 'Court Membership', 'Monthly Membership'])
@@ -169,7 +169,7 @@ def login_screen():
                     if res.user:
                         st.success('Registration request भेज दी गई। Email confirmation बंद होना चाहिए या Admin को Supabase में user confirm करना होगा। अब Login करें।')
                     else: st.error('Account create नहीं हुआ।')
-                except Exception: st.error('Registration नहीं हो पंजी। Mobile/Member ID पहले से registered हो सकता है या Auth setting जाँचें।')
+                except Exception as e: st.error(f'Registration नहीं हो पंजी: {str(e)}')
     st.caption('नोट: Login credentials सुरक्षित रखें। Mobile number + password account ownership का पूर्ण प्रमाण नहीं है; password किसी के साथ साझा न करें।')
 
 
