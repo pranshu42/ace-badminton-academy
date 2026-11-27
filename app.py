@@ -4,7 +4,6 @@ from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 from pathlib import Path
 import pandas as pd
-import time as time_module
 from streamlit_cookies_controller import CookieController
 
 APP_DIR = Path(__file__).parent
@@ -114,19 +113,24 @@ def restore_login_from_cookie():
         return True
     try:
         cookies = cookie_manager()
-        # CookieController's first browser read can return None before the
-        # iframe finishes loading. Wait briefly, then read again.
+        # CookieController is a Streamlit component: on its first render the
+        # browser value can be None. Do not show the login form yet; let the
+        # component finish loading and trigger its normal Streamlit rerun.
         all_cookies = cookies.getAll()
         if all_cookies is None:
-            with st.spinner('आपका Login Session restore किया जा रहा है…'):
-                time_module.sleep(1.2)
-            all_cookies = cookies.getAll()
-        if all_cookies is None:
+            st.info('Cookie Test: Browser से Cookie अभी प्राप्त नहीं हुई (लोडिंग बाकी है)।')
             return None
         if not isinstance(all_cookies, dict):
+            st.warning(f'Cookie Test: Browser response dictionary नहीं है: {type(all_cookies).__name__}')
             return False
         access_token = all_cookies.get('ace_access_token')
         refresh_token = all_cookies.get('ace_refresh_token')
+        st.info(
+            'Cookie Test — Access Cookie: '
+            + ('मिली' if bool(access_token) else 'नहीं मिली')
+            + ' | Refresh Cookie: '
+            + ('मिली' if bool(refresh_token) else 'नहीं मिली')
+        )
         if not access_token or not refresh_token:
             return False
         client = db()
@@ -213,6 +217,7 @@ def login_screen():
                     result = client.auth.sign_in_with_password({'email': identity, 'password': password})
                     st.session_state.access_token = result.session.access_token
                     save_auth_cookies(result.session)
+                    st.info('Cookie Test: Login के समय Access और Refresh Cookie सेव करने का आदेश भेज दिया गया है। Refresh करके ऊपर का Cookie Test देखें।')
                     p = client.table('profiles').select('*').eq('id', result.user.id).single().execute().data
                     st.session_state.user = p
                     st.rerun()
