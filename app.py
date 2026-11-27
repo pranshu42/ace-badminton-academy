@@ -192,6 +192,23 @@ def court_schedule(day):
     return slots
 
 
+def block_applies_to_slot(block, day, slot_start, slot_end):
+    """Old blocks with NULL times block the whole day; timed blocks block overlaps only."""
+    if not (str(block.get('start_date')) <= str(day) <= str(block.get('end_date'))):
+        return False
+    start_value = block.get('start_time')
+    end_value = block.get('end_time')
+    if not start_value or not end_value:
+        return True
+    try:
+        block_start = time.fromisoformat(str(start_value)[:8])
+        block_end = time.fromisoformat(str(end_value)[:8])
+        return block_start < slot_end and block_end > slot_start
+    except ValueError:
+        # Fail safe: malformed legacy block should remain blocked for the day.
+        return True
+
+
 def admin_dashboard():
     st.subheader('Admin Dashboard')
     today = date.today()
@@ -219,7 +236,7 @@ def admin_dashboard():
         rows=[]
         for court in COURTS:
             court_bookings=[b for b in bs if b['court']==court and b['status'] not in ('cancelled','no_show')]
-            court_blocks=[b for b in bl if b['court']==court]
+            court_blocks=[b for b in bl if b['court']==court and block_applies_to_slot(b, d, time(0, 0), time(23, 59))]
             rows.append({'Court':court,'Bookings':len(court_bookings),'Block': 'हाँ' if court_blocks else 'नहीं','Status':'Booked' if court_bookings else ('Blocked' if court_blocks else 'Available')})
         st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
         st.markdown('#### Daily Slot Grid (C1–C6)')
@@ -228,7 +245,7 @@ def admin_dashboard():
             for hh in range(5,23):
                 for cc in COURTS:
                     bb=next((x for x in bs if x['court']==cc and x['start_time'][:2]==f'{hh:02d}' and x['status'] not in ('cancelled','no_show')),None)
-                    blocked_slot=any(x['court']==cc for x in bl)
+                    blocked_slot=any(x['court']==cc and block_applies_to_slot(x, d, time(hh), time(hh+1)) for x in bl)
                     reserved_slot=False
                     try:
                         reserved_slot=any(x['court']==cc and str(d) not in [str(v) for v in (x.get('released_dates') or [])] for x in q('monthly_reservations').lte('start_date',str(d)).gte('end_date',str(d)).execute().data or [])
@@ -289,7 +306,7 @@ def booking_page(admin=False):
     except Exception as e: st.error(str(e)); return
     available=[]
     for court in COURTS:
-        blocked=any(x['court']==court for x in all_blocks)
+        blocked=any(x['court']==court and block_applies_to_slot(x, d, start, end) for x in all_blocks)
         reserved=any(x['court']==court and str(d) not in [str(xd) for xd in (x.get('released_dates') or [])] for x in monthly_res)
         occupied=any(x['court']==court and x['start_time']==start.strftime('%H:%M:%S') and x['status'] not in ('cancelled','no_show') for x in all_b)
         if not blocked and not occupied and (admin or not reserved): available.append(court)
@@ -345,13 +362,27 @@ def admin_tools():
     tabs=st.tabs(['Court Block / Unblock','Member Management','Bookings & Status','Rates & Reports','Refunds / Waitlist','Activity Log'])
     with tabs[0]:
         st.markdown('#### Court Block / Unblock')
-        court=st.selectbox('Court',COURTS); sd=st.date_input('Start Date',date.today(),key='block_start'); ed=st.date_input('End Date',date.today(),key='block_end')
+        court=st.selectbox('Court',COURTS)
+        sd=st.date_input('Start Date',date.today(),key='block_start')
+        ed=st.date_input('End Date',date.today(),key='block_end')
+        start_block_time=st.time_input('Start Time',value=time(14, 0),key='block_start_time')
+        end_block_time=st.time_input('End Time',value=time(16, 0),key='block_end_time')
         reason=st.text_input('Reason (optional)')
+        st.caption('चुनी गई तारीखों के दौरान केवल इस समय के overlap वाले booking slots Block होंगे। पुराने NULL-time Blocks पूरे दिन Block रहेंगे।')
         if st.button('Block Court'):
-            if ed<sd: st.error('End date, Start date से पहले नहीं हो सकती।')
+            if ed<sd:
+                st.error('End Date, Start Date से पहले नहीं हो सकती।')
+            elif start_block_time >= end_block_time:
+                st.error('End Time, Start Time के बाद होनी चाहिए।')
             else:
-                try: db().table('court_blocks').insert({'court':court,'start_date':str(sd),'end_date':str(ed),'reason':reason,'created_by':current_user()['id']}).execute(); log_action('court_blocked',f'{court} {sd}-{ed}'); st.success('Court Block कर दिया गया।')
-                except Exception as e: st.error(str(e))
+                try:
+                    block_payload={'court':court,'start_date':str(sd),'end_date':str(ed),'start_time':start_block_time.strftime('%H:%M:%S'),'end_time':end_block_time.strftime('%H:%M:%S'),'reason':reason,'created_by':current_user()['id']}
+                    db().table('court_blocks').insert(block_payload).execute()
+                    log_action('court_blocked',f'{court} {sd}-{ed} {start_block_time}-{end_block_time}')
+                    st.success(f'{court} {sd} से {ed} तक रोज {start_block_time.strftime("%I:%M %p")}–{end_block_time.strftime("%I:%M %p")} Block कर दिया गया।')
+                    st.rerun()
+                except Exception as e:
+                    st.error(str(e))
         st.markdown('#### Monthly Member Court Reservation')
         try:
             members=q('profiles').select('*').eq('account_type','Monthly Membership').execute().data or []
