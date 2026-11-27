@@ -283,7 +283,24 @@ def block_applies_to_slot(block, day, slot_start, slot_end):
         block_end = time.fromisoformat(str(end_value)[:8])
         return block_start < slot_end and block_end > slot_start
     except ValueError:
-        # Fail safe: malformed legacy block should remain blocked for the day.
+        return True
+
+
+def monthly_reservation_applies_to_slot(reservation, day, slot_start, slot_end):
+    """Timed monthly reservations block only overlapping slots; legacy NULL times block all day."""
+    if not (str(reservation.get('start_date')) <= str(day) <= str(reservation.get('end_date'))):
+        return False
+    if str(day) in [str(x) for x in (reservation.get('released_dates') or [])]:
+        return False
+    start_value = reservation.get('start_time')
+    end_value = reservation.get('end_time')
+    if not start_value or not end_value:
+        return True
+    try:
+        reserve_start = time.fromisoformat(str(start_value)[:8])
+        reserve_end = time.fromisoformat(str(end_value)[:8])
+        return reserve_start < slot_end and reserve_end > slot_start
+    except ValueError:
         return True
 
 
@@ -326,7 +343,7 @@ def admin_dashboard():
                     blocked_slot=any(x['court']==cc and block_applies_to_slot(x, d, time(hh), time(hh+1)) for x in bl)
                     reserved_slot=False
                     try:
-                        reserved_slot=any(x['court']==cc and str(d) not in [str(v) for v in (x.get('released_dates') or [])] for x in q('monthly_reservations').lte('start_date',str(d)).gte('end_date',str(d)).execute().data or [])
+                        reserved_slot=any(x['court']==cc and monthly_reservation_applies_to_slot(x, d, time(hh), time(hh+1)) for x in q('monthly_reservations').lte('start_date',str(d)).gte('end_date',str(d)).execute().data or [])
                     except: pass
                     grid.append({'Time':f'{hh:02d}:00–{hh+1:02d}:00','Court':cc,'Status':('Booked' if bb else ('Blocked' if blocked_slot else ('Monthly Reserved' if reserved_slot else 'Available'))),'Member':(bb.get('customer_name') if bb else '')})
             st.dataframe(pd.DataFrame(grid),use_container_width=True,hide_index=True)
@@ -385,7 +402,7 @@ def booking_page(admin=False):
     available=[]
     for court in COURTS:
         blocked=any(x['court']==court and block_applies_to_slot(x, d, start, end) for x in all_blocks)
-        reserved=any(x['court']==court and str(d) not in [str(xd) for xd in (x.get('released_dates') or [])] for x in monthly_res)
+        reserved=any(x['court']==court and monthly_reservation_applies_to_slot(x, d, start, end) for x in monthly_res)
         occupied=any(x['court']==court and x['start_time']==start.strftime('%H:%M:%S') and x['status'] not in ('cancelled','no_show') for x in all_b)
         if not blocked and not occupied and (admin or not reserved): available.append(court)
     if not available:
@@ -470,11 +487,42 @@ def admin_tools():
                 rcourt=st.selectbox('Reserved Court',COURTS,key='monthly_res_court')
                 rs=st.date_input('Reservation Start',date.today(),key='monthly_res_start')
                 re=st.date_input('Reservation End',date.today()+timedelta(days=29),key='monthly_res_end')
+                rstart=st.time_input('Daily Reservation Start Time',value=time(5,0),key='monthly_res_start_time')
+                rend=st.time_input('Daily Reservation End Time',value=time(6,0),key='monthly_res_end_time')
+                st.caption('यह Court चुनी गई तारीखों में रोज़ केवल इसी समय के लिए Reserved रहेगा। बाकी समय सभी के लिए Available रहेगा।')
                 if st.button('Save Monthly Court Reservation'):
-                    if re<rs: st.error('End date गलत है।')
+                    if re<rs:
+                        st.error('End date गलत है।')
+                    elif rstart>=rend:
+                        st.error('End Time, Start Time के बाद होनी चाहिए।')
                     else:
-                        db().table('monthly_reservations').insert({'member_id':mm['id'],'court':rcourt,'start_date':str(rs),'end_date':str(re),'created_by':current_user()['id']}).execute()
-                        log_action('monthly_court_reserved',f"{mm['id']} {rcourt} {rs}-{re}"); st.success(f'{rcourt} इस Monthly Member के लिए reserve हो गया।')
+                        try:
+                            existing=q('monthly_reservations').eq('court',rcourt).lte('start_date',str(re)).gte('end_date',str(rs)).execute().data or []
+                            overlap=False
+                            for old_res in existing:
+                                old_start=old_res.get('start_time')
+                                old_end=old_res.get('end_time')
+                                if not old_start or not old_end:
+                                    overlap=True
+                                    break
+                                old_start=time.fromisoformat(str(old_start)[:8])
+                                old_end=time.fromisoformat(str(old_end)[:8])
+                                if old_start < rend and old_end > rstart:
+                                    overlap=True
+                                    break
+                            if overlap:
+                                st.error('इस Court के चुने गए तारीख और समय में पहले से Monthly Reservation मौजूद है।')
+                            else:
+                                db().table('monthly_reservations').insert({
+                                    'member_id':mm['id'],'court':rcourt,'start_date':str(rs),'end_date':str(re),
+                                    'start_time':rstart.strftime('%H:%M:%S'),'end_time':rend.strftime('%H:%M:%S'),
+                                    'created_by':current_user()['id']
+                                }).execute()
+                                log_action('monthly_court_reserved',f"{mm['id']} {rcourt} {rs}-{re} {rstart}-{rend}")
+                                st.success(f'{rcourt} रोज़ {rstart.strftime("%I:%M %p")}–{rend.strftime("%I:%M %p")} तक {rs} से {re} तक reserve हो गया।')
+                                st.rerun()
+                        except Exception as e:
+                            st.error('Reservation save नहीं हुई: '+str(e)[:220])
                 resv=q('monthly_reservations').gte('end_date',str(date.today())).execute().data or []
                 if resv:
                     st.dataframe(pd.DataFrame(resv),use_container_width=True,hide_index=True)
