@@ -4,6 +4,7 @@ from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 from pathlib import Path
 import pandas as pd
+import time as time_module
 from streamlit_cookies_controller import CookieController
 
 APP_DIR = Path(__file__).parent
@@ -113,10 +114,13 @@ def restore_login_from_cookie():
         return True
     try:
         cookies = cookie_manager()
-        # CookieController is a Streamlit component: on its first render the
-        # browser value can be None. Do not show the login form yet; let the
-        # component finish loading and trigger its normal Streamlit rerun.
+        # CookieController's first browser read can return None before the
+        # iframe finishes loading. Wait briefly, then read again.
         all_cookies = cookies.getAll()
+        if all_cookies is None:
+            with st.spinner('आपका Login Session restore किया जा रहा है…'):
+                time_module.sleep(1.2)
+            all_cookies = cookies.getAll()
         if all_cookies is None:
             return None
         if not isinstance(all_cookies, dict):
