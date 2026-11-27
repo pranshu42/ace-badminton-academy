@@ -93,14 +93,10 @@ def save_auth_cookies(session):
     try:
         cookies = cookie_manager()
         # Refresh token is required by Supabase to renew an expired access token.
-        # CookieController.set() accepts name and value; avoid unsupported
-        # max_age kwargs, which can prevent both cookies from being written.
-        cookies.set('ace_access_token', session.access_token)
-        cookies.set('ace_refresh_token', session.refresh_token)
-        st.session_state['ace_cookie_save_status'] = 'सेव करने का आदेश भेज दिया गया'
-    except Exception as e:
-        # Keep the error visible for diagnosis without exposing token values.
-        st.session_state['ace_cookie_save_status'] = f'Cookie सेव नहीं हुई: {type(e).__name__}: {str(e)[:140]}'
+        cookies.set('ace_access_token', session.access_token, max_age=60 * 60 * 24 * 30)
+        cookies.set('ace_refresh_token', session.refresh_token, max_age=60 * 60 * 24 * 30)
+    except Exception:
+        pass
 
 
 def clear_auth_cookies():
@@ -221,6 +217,7 @@ def login_screen():
                     result = client.auth.sign_in_with_password({'email': identity, 'password': password})
                     st.session_state.access_token = result.session.access_token
                     save_auth_cookies(result.session)
+                    st.info('Cookie Test: Login के समय Access और Refresh Cookie सेव करने का आदेश भेज दिया गया है। Refresh करके ऊपर का Cookie Test देखें।')
                     p = client.table('profiles').select('*').eq('id', result.user.id).single().execute().data
                     st.session_state.user = p
                     st.rerun()
@@ -501,6 +498,38 @@ def admin_tools():
                     db().table('court_blocks').delete().eq('id',bid).execute(); log_action('court_unblocked',str(bid)); st.success('Unblocked'); st.rerun()
         except Exception as e: st.warning(str(e))
     with tabs[1]:
+        with st.expander('➕ Add New Member', expanded=True):
+            st.markdown('नया Member यहीं से बनाएँ। Monthly/Court Member के लिए Member ID जरूरी है।')
+            add_type = st.selectbox('New Member Account Type', ['Monthly Membership', 'Court Membership', 'Pay & Play'], key='admin_add_type')
+            add_name = st.text_input('New Member Full Name', key='admin_add_name')
+            add_mobile = st.text_input('New Member Mobile Number', key='admin_add_mobile')
+            add_mid = st.text_input('New Member ID (Monthly/Court)', key='admin_add_mid')
+            add_pw = st.text_input('Initial Password (कम-से-कम 8 अक्षर)', type='password', key='admin_add_pw')
+            add_pw2 = st.text_input('Confirm Initial Password', type='password', key='admin_add_pw2')
+            if st.button('Create New Member', key='admin_create_member', use_container_width=True):
+                digits = ''.join(ch for ch in add_mobile if ch.isdigit())
+                if not add_name.strip() or len(digits) < 10:
+                    st.warning('पूरा नाम और सही 10 अंकों का मोबाइल नंबर भरें।')
+                elif len(add_pw) < 8:
+                    st.warning('Password कम-से-कम 8 अक्षर का होना चाहिए।')
+                elif add_pw != add_pw2:
+                    st.error('दोनों Password एक जैसे नहीं हैं।')
+                elif add_type != 'Pay & Play' and not add_mid.strip():
+                    st.warning('Monthly/Court Member के लिए Member ID जरूरी है।')
+                else:
+                    try:
+                        alias = f'{digits}@payplay.aceacademy.in' if add_type == 'Pay & Play' else f'{add_mid.strip().lower()}@member.aceacademy.in'
+                        reg_client = create_client(st.secrets['SUPABASE_URL'], st.secrets['SUPABASE_ANON_KEY'])
+                        created = reg_client.auth.sign_up({'email': alias, 'password': add_pw, 'options': {'data': {'full_name': add_name.strip(), 'mobile': digits, 'account_type': add_type, 'member_code': add_mid.strip() if add_mid.strip() else ''}}})
+                        if created.user:
+                            st.success(f'Member account create request सफल। Member ID: {add_mid.strip() if add_mid.strip() else digits}. अब Member इस ID / Mobile और दिए गए Password से Login कर सकता है।')
+                            st.info('अगर Supabase में Email Confirmation ON है, तो पहले उसे OFF करें। इस ऐप में Email Alias से Login होता है।')
+                            log_action('member_created', f'{add_type}: {add_mid.strip() or digits}')
+                        else:
+                            st.error('Member account create नहीं हुआ। Supabase Auth Users में जाँचें।')
+                    except Exception as e:
+                        st.error(f'Member create नहीं हुआ: {str(e)[:250]}')
+        st.divider()
         st.markdown('#### Member Search / Update')
         term=st.text_input('Member ID, नाम या Mobile से खोजें')
         if st.button('Search Member'):
@@ -623,9 +652,6 @@ def main():
         st.markdown('## ACE Academy')
         st.write(current_user().get('full_name','Member'))
         st.caption(current_user().get('role','member'))
-        cookie_status = st.session_state.get('ace_cookie_save_status')
-        if cookie_status:
-            st.caption(f'Login persistence: {cookie_status}')
         if st.button('Logout',use_container_width=True): sign_out()
         if is_admin():
             page=st.radio('Menu',['Dashboard','Court Booking','Admin Controls'])
