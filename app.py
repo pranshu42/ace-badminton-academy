@@ -1,262 +1,467 @@
 import streamlit as st
 from supabase import create_client, Client
-from datetime import date
+from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
+from pathlib import Path
+import pandas as pd
 
-st.set_page_config(page_title="ACE Badminton Academy", page_icon="🏸", layout="wide")
+APP_DIR = Path(__file__).parent
+TZ = ZoneInfo('Asia/Kolkata')
+COURTS = [f'C{i}' for i in range(1, 7)]
+NAVY = '#071B36'
+GOLD = '#D9B45B'
 
-st.markdown("""
-<style>
-.stApp {background:#f4f7fb}
-[data-testid="stSidebar"] {background:#102a43}
-[data-testid="stSidebar"] * {color:white}
-.hero {background:linear-gradient(110deg,#102a43,#1769aa);padding:24px;border-radius:16px;color:white;margin-bottom:18px}
-.hero h1 {color:white;margin:0}
-.metric-card {background:white;padding:16px;border-radius:12px;border:1px solid #e5edf5}
-</style>
-""", unsafe_allow_html=True)
+st.set_page_config(page_title='ACE Badminton Academy', page_icon='🏸', layout='wide')
+st.markdown(f'''<style>
+.stApp {{background:#f5f7fb;}}
+section[data-testid="stSidebar"] {{background:{NAVY};}}
+section[data-testid="stSidebar"] * {{color:white !important;}}
+div.stButton>button {{background:{NAVY};color:white;border:1px solid {GOLD};border-radius:9px;}}
+.ace-title {{color:{NAVY};font-weight:800;letter-spacing:.3px;}}
+.small-note {{color:#657184;font-size:13px;}}
+</style>''', unsafe_allow_html=True)
+
 
 def get_client():
-    try:
-        url = st.secrets["SUPABASE_URL"]
-        key = st.secrets["SUPABASE_ANON_KEY"]
-        return create_client(url, key)
-    except Exception:
-        st.error("Supabase secrets configure nahi hain. Streamlit app ke Secrets section mein SUPABASE_URL aur SUPABASE_ANON_KEY add karein.")
-        st.stop()
+    url = st.secrets.get('SUPABASE_URL', '')
+    key = st.secrets.get('SUPABASE_ANON_KEY', '')
+    if not url or not key:
+        return None
+    return create_client(url, key)
 
-supabase: Client = get_client()
 
-def profile_for(user_id):
-    res = supabase.table("profiles").select("*").eq("id", user_id).single().execute()
-    return res.data
+def db():
+    if 'supabase' not in st.session_state:
+        st.session_state.supabase = get_client()
+    return st.session_state.supabase
 
-def login_screen():
-    st.markdown('<div class="hero"><h1>🏸 ACE Badminton Academy</h1><p>Academy Management Portal</p></div>', unsafe_allow_html=True)
-    st.subheader("Login")
-    with st.form("login_form"):
-        email = st.text_input("Email")
-        password = st.text_input("Password", type="password")
-        submitted = st.form_submit_button("Login", use_container_width=True)
-    if submitted:
-        try:
-            auth = supabase.auth.sign_in_with_password({"email": email, "password": password})
-            st.session_state["user"] = auth.user
-            st.session_state["profile"] = profile_for(auth.user.id)
-            st.rerun()
-        except Exception as e:
-            st.error("Login nahi hua. Email/password aur profile record check karein.")
-            st.caption(str(e))
 
-def logout():
-    try:
-        supabase.auth.sign_out()
-    except Exception:
-        pass
-    for k in ["user", "profile"]:
+def logo_header():
+    logo = APP_DIR / 'assets' / 'ace_logo.png'
+    c1, c2 = st.columns([1, 5])
+    with c1:
+        if logo.exists(): st.image(str(logo), width=105)
+    with c2:
+        st.markdown('<h1 class="ace-title">ACE BADMINTON ACADEMY</h1>', unsafe_allow_html=True)
+        st.caption('Court booking • Membership • Pay & Play')
+
+
+def money(v):
+    try: return f'₹{float(v):,.0f}'
+    except: return '₹0'
+
+
+def current_user(): return st.session_state.get('user')
+
+def is_admin(): return bool(current_user() and current_user().get('role') == 'admin')
+
+def sign_out():
+    try: db().auth.sign_out()
+    except: pass
+    for k in ['user','access_token','supabase']:
         st.session_state.pop(k, None)
     st.rerun()
 
-def rows(table, columns="*"):
-    return supabase.table(table).select(columns).order("created_at", desc=True).execute().data or []
+
+def login_screen():
+    logo_header()
+    st.markdown('### Login / नया अकाउंट')
+    tab1, tab2 = st.tabs(['Login', 'New Member Registration'])
+    with tab1:
+        kind = st.radio('Login type', ['Admin / Staff', 'Monthly / Court Member', 'Pay & Play'], horizontal=False)
+        login = st.text_input('Admin email' if kind == 'Admin / Staff' else ('Mobile number' if kind == 'Pay & Play' else 'Member ID'))
+        password = st.text_input('Password', type='password')
+        if st.button('Login', use_container_width=True):
+            client = db()
+            if not client:
+                st.error('पहले Streamlit Secrets में Supabase URL और Anon Key डालें।')
+            elif not login or not password:
+                st.warning('Login और password भरें।')
+            else:
+                try:
+                    identity = login.strip().lower()
+                    if kind == 'Pay & Play':
+                        digits = ''.join(ch for ch in identity if ch.isdigit())
+                        identity = f'{digits}@payplay.aceacademy.in'
+                    elif kind == 'Monthly / Court Member':
+                        identity = f'{identity}@member.aceacademy.in'
+                    result = client.auth.sign_in_with_password({'email': identity, 'password': password})
+                    st.session_state.access_token = result.session.access_token
+                    p = client.table('profiles').select('*').eq('id', result.user.id).single().execute().data
+                    st.session_state.user = p
+                    st.rerun()
+                except Exception as e: st.error('Login नहीं हुआ। Member ID / Mobile और password जाँचें।')
+    with tab2:
+        st.info('नया अकाउंट बनाते समय सही Membership Type चुनें। Member ID Admin द्वारा allot की जा सकती है।')
+        typ = st.selectbox('Account type', ['Pay & Play', 'Court Membership', 'Monthly Membership'])
+        name = st.text_input('पूरा नाम', key='reg_name')
+        mobile = st.text_input('Mobile number', key='reg_mobile')
+        mid = st.text_input('Member ID (Monthly/Court members के लिए, यदि Admin ने दी है)', key='reg_mid')
+        pw = st.text_input('Password बनाएँ', type='password', key='reg_pw')
+        pw2 = st.text_input('Password दोबारा लिखें', type='password', key='reg_pw2')
+        if st.button('Register', use_container_width=True):
+            client = db()
+            digits = ''.join(ch for ch in mobile if ch.isdigit())
+            if not client: st.error('Supabase configure करें।')
+            elif not name or len(digits) < 10 or len(pw) < 8: st.warning('नाम, सही मोबाइल और कम-से-कम 8 अक्षर का password जरूरी है।')
+            elif pw != pw2: st.error('दोनों password अलग हैं।')
+            elif typ != 'Pay & Play' and not mid.strip(): st.warning('Monthly/Court Member के लिए Member ID जरूरी है।')
+            else:
+                email = f'{digits}@payplay.aceacademy.in' if typ == 'Pay & Play' else f'{mid.strip().lower()}@member.aceacademy.in'
+                try:
+                    # Separate client prevents registration from replacing the current admin session.
+                    reg_client = create_client(st.secrets['SUPABASE_URL'], st.secrets['SUPABASE_ANON_KEY'])
+                    res = reg_client.auth.sign_up({'email': email, 'password': pw, 'options': {'data': {'full_name': name, 'mobile': digits, 'account_type': typ, 'member_code': (mid.strip() if mid.strip() else '')}}})
+                    if res.user:
+                        st.success('Registration request भेज दी गई। Email confirmation बंद होना चाहिए या Admin को Supabase में user confirm करना होगा। अब Login करें।')
+                    else: st.error('Account create नहीं हुआ।')
+                except Exception: st.error('Registration नहीं हो पंजी। Mobile/Member ID पहले से registered हो सकता है या Auth setting जाँचें।')
+    st.caption('नोट: Login credentials सुरक्षित रखें। Mobile number + password account ownership का पूर्ण प्रमाण नहीं है; password किसी के साथ साझा न करें।')
+
+
+def q(table, select='*'):
+    return db().table(table).select(select)
+
+
+def log_action(action, detail=''):
+    try:
+        db().table('audit_logs').insert({'actor_id': current_user()['id'], 'action': action, 'detail': detail}).execute()
+    except: pass
+
+
+def court_schedule(day):
+    # Monday-Saturday: customer hours 05-11 and 19-23; 11-19 admin-only. Sunday: 05-23.
+    slots=[]
+    for h in range(5,23):
+        if day.weekday()==6 or h < 11 or h >= 19:
+            slots.append((time(h), time(h+1)))
+    return slots
+
 
 def admin_dashboard():
-    students = rows("students")
-    coaches = rows("coaches")
-    payments = rows("fee_payments")
-    paid = sum(float(x.get("amount") or 0) for x in payments if x.get("status") == "Paid")
-    pending = sum(float(x.get("amount") or 0) for x in payments if x.get("status") == "Pending")
-    a,b,c,d = st.columns(4)
-    a.metric("Total Students", len(students))
-    b.metric("Total Coaches", len(coaches))
-    c.metric("Fees Collected", f"₹{paid:,.0f}")
-    d.metric("Pending Fees", f"₹{pending:,.0f}")
-    st.subheader("Academy Courts")
-    cols = st.columns(3)
-    for i in range(1,7):
-        cols[(i-1)%3].info(f"🏸 Court C{i}")
-
-def student_management():
-    st.subheader("Student Management")
-    with st.expander("➕ Add New Student", expanded=False):
-        with st.form("add_student"):
-            name = st.text_input("Student name *")
-            age = st.number_input("Age", min_value=4, max_value=70, value=10)
-            parent_name = st.text_input("Parent name")
-            parent_mobile = st.text_input("Parent mobile")
-            batch_id = st.text_input("Batch ID (optional)")
-            court = st.selectbox("Court", [f"C{i}" for i in range(1,7)])
-            monthly_fee = st.number_input("Monthly fee (₹)", min_value=0, step=100)
-            save = st.form_submit_button("Save Student")
-        if save:
-            if not name.strip():
-                st.warning("Student name required.")
-            else:
-                payload = {"name":name.strip(),"age":age,"parent_name":parent_name,
-                           "parent_mobile":parent_mobile,"court":court,
-                           "monthly_fee":monthly_fee}
-                if batch_id.strip():
-                    payload["batch_id"] = batch_id.strip()
-                try:
-                    supabase.table("students").insert(payload).execute()
-                    st.success("Student added.")
-                    st.rerun()
-                except Exception as e:
-                    st.error(f"Save failed: {e}")
-    data = rows("students")
-    if data:
-        st.dataframe(data, use_container_width=True, hide_index=True)
-    else:
-        st.info("Abhi koi student record nahi hai.")
-
-def coach_management():
-    st.subheader("Coach Management")
-    with st.expander("➕ Add Coach"):
-        with st.form("add_coach"):
-            name = st.text_input("Coach name")
-            mobile = st.text_input("Mobile")
-            speciality = st.text_input("Speciality")
-            submitted = st.form_submit_button("Save Coach")
-        if submitted:
-            if name.strip():
-                try:
-                    supabase.table("coaches").insert({"name":name.strip(),"mobile":mobile,"speciality":speciality}).execute()
-                    st.success("Coach added.")
-                    st.rerun()
-                except Exception as e: st.error(str(e))
-            else: st.warning("Coach name required.")
-    data = rows("coaches")
-    st.dataframe(data, use_container_width=True, hide_index=True) if data else st.info("No coaches added yet.")
-
-def batch_management():
-    st.subheader("Batch Management")
-    with st.expander("➕ Create Batch"):
-        with st.form("add_batch"):
-            name = st.text_input("Batch name")
-            timing = st.text_input("Timing", placeholder="6:00 AM - 7:00 AM")
-            days = st.multiselect("Training days", ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"])
-            submitted = st.form_submit_button("Create Batch")
-        if submitted:
-            if name.strip():
-                try:
-                    supabase.table("batches").insert({"name":name.strip(),"timing":timing,"days":days}).execute()
-                    st.success("Batch created.")
-                    st.rerun()
-                except Exception as e: st.error(str(e))
-            else: st.warning("Batch name required.")
-    data = rows("batches")
-    st.dataframe(data, use_container_width=True, hide_index=True) if data else st.info("No batches created.")
-
-def attendance_page(role):
-    st.subheader("Attendance")
-    students = rows("students")
-    if not students:
-        st.info("Pehle students add karein.")
-        return
-    options = {f'{s["name"]} · {s.get("court","")}':s["id"] for s in students}
-    chosen = st.selectbox("Student", list(options.keys()))
-    att_date = st.date_input("Date", value=date.today())
-    status = st.radio("Status", ["Present","Absent"], horizontal=True)
-    if st.button("Save Attendance", type="primary"):
-        try:
-            supabase.table("attendance").upsert(
-                {"student_id":options[chosen],"attendance_date":str(att_date),"status":status},
-                on_conflict="student_id,attendance_date"
-            ).execute()
-            st.success("Attendance saved.")
-        except Exception as e: st.error(f"Attendance save failed: {e}")
-    st.divider()
+    st.subheader('Admin Dashboard')
+    today = date.today()
     try:
-        data = rows("attendance")
-        st.dataframe(data, use_container_width=True, hide_index=True) if data else st.info("No attendance records.")
-    except Exception as e: st.error(str(e))
-
-def fees_page():
-    st.subheader("Fees Management")
-    students = rows("students")
-    if not students:
-        st.info("Pehle student add karein.")
-        return
-    options = {f'{s["name"]} · ₹{s.get("monthly_fee",0)}':s["id"] for s in students}
-    with st.form("fee_form"):
-        selected = st.selectbox("Student", list(options.keys()))
-        month = st.text_input("Fee month", value=date.today().strftime("%Y-%m"))
-        amount = st.number_input("Amount (₹)", min_value=1, step=100)
-        status = st.selectbox("Status", ["Paid","Pending"])
-        payment_date = st.date_input("Payment date", value=date.today())
-        submitted = st.form_submit_button("Save Fee Record")
-    if submitted:
-        try:
-            supabase.table("fee_payments").insert({"student_id":options[selected],"fee_month":month,
-                "amount":amount,"status":status,"payment_date":str(payment_date)}).execute()
-            st.success("Fee record saved.")
-            st.rerun()
-        except Exception as e: st.error(str(e))
-    data = rows("fee_payments")
-    st.dataframe(data, use_container_width=True, hide_index=True) if data else st.info("No fee records.")
-
-def personal_view(role, user_id):
-    st.subheader("My Academy")
-    st.info("Parent/Student access ko unke linked student record tak limit kiya gaya hai. Admin ko Supabase ke profiles table mein parent_user_id ya student_user_id link karna hoga.")
+        now_local=datetime.now(TZ)
+        db().table('bookings').update({'status':'completed'}).lt('booking_date',str(today)).eq('status','booked').execute()
+        db().table('bookings').update({'status':'completed'}).eq('booking_date',str(today)).lte('end_time',now_local.strftime('%H:%M:%S')).eq('status','booked').execute()
+    except: pass
     try:
-        if role == "Parent":
-            data = supabase.table("students").select("*").eq("parent_user_id",user_id).execute().data or []
-        else:
-            data = supabase.table("students").select("*").eq("student_user_id",user_id).execute().data or []
-        if data:
-            st.dataframe(data, use_container_width=True, hide_index=True)
-            ids = [x["id"] for x in data]
-            atts = supabase.table("attendance").select("*").in_("student_id",ids).execute().data or []
-            st.subheader("Attendance")
-            st.dataframe(atts, use_container_width=True, hide_index=True) if atts else st.info("No attendance yet.")
-            fees = supabase.table("fee_payments").select("*").in_("student_id",ids).execute().data or []
-            st.subheader("Fee records")
-            st.dataframe(fees, use_container_width=True, hide_index=True) if fees else st.info("No fee records.")
-        else:
-            st.warning("Abhi aapka account kisi student record se link nahi hai. Academy Admin se contact karein.")
-    except Exception as e: st.error(str(e))
-
-def main_app():
-    user = st.session_state["user"]
-    profile = st.session_state.get("profile") or {}
-    role = profile.get("role","Student")
-    name = profile.get("full_name") or user.email
-    with st.sidebar:
-        st.markdown("## 🏸 ACE Academy")
-        st.caption(f"{name} · {role}")
-        st.divider()
-        if st.button("Logout", use_container_width=True): logout()
-        st.caption("6 Courts · ACE Badminton Academy")
-    st.markdown(f'<div class="hero"><h1>ACE Badminton Academy</h1><p>Welcome, {name} · {role} Portal</p></div>', unsafe_allow_html=True)
-    if role == "Admin":
-        page = st.sidebar.radio("Menu",["Dashboard","Students","Coaches","Batches","Attendance","Fees","Courts"])
-        if page=="Dashboard": admin_dashboard()
-        elif page=="Students": student_management()
-        elif page=="Coaches": coach_management()
-        elif page=="Batches": batch_management()
-        elif page=="Attendance": attendance_page(role)
-        elif page=="Fees": fees_page()
-        elif page=="Courts":
-            st.subheader("Six Academy Courts")
-            cols=st.columns(3)
-            for i in range(1,7): cols[(i-1)%3].success(f"🏸 C{i} · Configured")
-    elif role == "Coach":
-        page=st.sidebar.radio("Menu",["Dashboard","Students","Attendance","Batches"])
-        if page=="Dashboard":
-            st.metric("Academy Courts",6)
-            st.info("Coach portal ready. Students and attendance menu se manage karein.")
-        elif page=="Students":
-            data=rows("students"); st.dataframe(data,use_container_width=True,hide_index=True) if data else st.info("No students.")
-        elif page=="Attendance": attendance_page(role)
-        else:
-            data=rows("batches"); st.dataframe(data,use_container_width=True,hide_index=True) if data else st.info("No batches.")
-    elif role in ["Parent","Student"]:
-        personal_view(role,user.id)
-
-if "user" not in st.session_state:
-    login_screen()
-else:
-    try:
-        main_app()
+        bookings = q('bookings').gte('booking_date', str(today)).lte('booking_date', str(today)).execute().data or []
+        profiles = q('profiles').execute().data or []
+        blocks = q('court_blocks').lte('start_date', str(today)).gte('end_date', str(today)).execute().data or []
+        tx = q('payments').gte('created_at', datetime.combine(today,time.min).isoformat()).execute().data or []
     except Exception as e:
-        st.error("App mein error aaya. Supabase SQL setup aur table permissions check karein.")
-        st.caption(str(e))
+        st.error('Database read error. SQL setup और Supabase Secrets जाँचें।'); st.exception(e); return
+    booked = len([b for b in bookings if b.get('status') not in ('cancelled','no_show')])
+    income = sum(float(x.get('amount') or 0) for x in tx if x.get('payment_status')=='paid')
+    c1,c2,c3,c4 = st.columns(4)
+    c1.metric('आज की बुकिंग', booked); c2.metric('आज की कमाई', money(income)); c3.metric('आज Block Courts', len(blocks)); c4.metric('कुल Members', len(profiles))
+    st.markdown('#### आज का Court Status')
+    d = st.date_input('तारीख', value=today, key='dash_date')
+    try:
+        bs=q('bookings').eq('booking_date',str(d)).execute().data or []
+        bl=q('court_blocks').lte('start_date',str(d)).gte('end_date',str(d)).execute().data or []
+        rows=[]
+        for court in COURTS:
+            court_bookings=[b for b in bs if b['court']==court and b['status'] not in ('cancelled','no_show')]
+            court_blocks=[b for b in bl if b['court']==court]
+            rows.append({'Court':court,'Bookings':len(court_bookings),'Block': 'हाँ' if court_blocks else 'नहीं','Status':'Booked' if court_bookings else ('Blocked' if court_blocks else 'Available')})
+        st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+        st.markdown('#### Daily Slot Grid (C1–C6)')
+        try:
+            grid=[]
+            for hh in range(5,23):
+                for cc in COURTS:
+                    bb=next((x for x in bs if x['court']==cc and x['start_time'][:2]==f'{hh:02d}' and x['status'] not in ('cancelled','no_show')),None)
+                    blocked_slot=any(x['court']==cc for x in bl)
+                    reserved_slot=False
+                    try:
+                        reserved_slot=any(x['court']==cc and str(d) not in [str(v) for v in (x.get('released_dates') or [])] for x in q('monthly_reservations').lte('start_date',str(d)).gte('end_date',str(d)).execute().data or [])
+                    except: pass
+                    grid.append({'Time':f'{hh:02d}:00–{hh+1:02d}:00','Court':cc,'Status':('Booked' if bb else ('Blocked' if blocked_slot else ('Monthly Reserved' if reserved_slot else 'Available'))),'Member':(bb.get('customer_name') if bb else '')})
+            st.dataframe(pd.DataFrame(grid),use_container_width=True,hide_index=True)
+        except: pass
+        st.markdown('#### आज आने वाले Members / Bookings')
+        if bs: st.dataframe(pd.DataFrame([{k:b.get(k) for k in ['booking_date','start_time','end_time','court','customer_name','booking_type','status','amount']} for b in bs]),use_container_width=True,hide_index=True)
+        else: st.info('आज अभी कोई booking नहीं है।')
+    except Exception as e: st.warning(str(e))
+    st.markdown('#### Member Balances')
+    try:
+        st.dataframe(pd.DataFrame([{k:p.get(k) for k in ['member_code','full_name','mobile','account_type','court_hours_balance','ace_coins','membership_expiry','is_active']} for p in profiles]),use_container_width=True,hide_index=True)
+    except: pass
+
+
+def member_dashboard():
+    u=current_user(); st.subheader(f"नमस्ते, {u.get('full_name','Member')}!")
+    a,b,c=st.columns(3)
+    a.metric('Court Hours Balance', u.get('court_hours_balance',0) or 0)
+    b.metric('ACE Coins', u.get('ace_coins',0) or 0)
+    c.metric('Membership', u.get('account_type','—'))
+    if u.get('membership_expiry'): st.info(f"Membership Expiry: {u['membership_expiry']}")
+    st.markdown('#### आपकी Recent Bookings')
+    try:
+        rows=q('bookings').eq('member_id',u['id']).order('booking_date',desc=True).limit(30).execute().data or []
+        if rows:
+            st.dataframe(pd.DataFrame(rows),use_container_width=True,hide_index=True)
+            cancellable=[x for x in rows if x.get('status')=='booked']
+            if cancellable:
+                bmap={f"#{x['id']} {x['booking_date']} {x['start_time']} {x['court']}":x for x in cancellable}
+                picked=st.selectbox('अपनी Booking Cancel करें (कम-से-कम 4 घंटे पहले)',list(bmap),key='member_cancel_pick')
+                if st.button('Cancel My Booking'):
+                    try:
+                        db().rpc('ace_cancel_booking',{'p_booking_id':bmap[picked]['id']}).execute()
+                        st.success('Booking cancel हो गई।'); st.rerun()
+                    except Exception as e: st.error(str(e))
+        else: st.info('अभी कोई booking नहीं है।')
+    except Exception as e: st.warning(str(e))
+
+
+def booking_page(admin=False):
+    st.subheader('Court Booking')
+    u=current_user()
+    d=st.date_input('Booking Date', value=date.today(), min_value=date.today())
+    slots=court_schedule(d)
+    if not slots: st.warning('इस तारीख के लिए कोई customer booking slot उपलब्ध नहीं है।'); return
+    slot_labels=[f'{s.strftime("%I:%M %p")} – {e.strftime("%I:%M %p")}' for s,e in slots]
+    chosen=st.selectbox('Time Slot',slot_labels)
+    idx=slot_labels.index(chosen); start,end=slots[idx]
+    if not admin and d.weekday()!=6 and start.hour>=11 and start.hour<19:
+        st.error('सोमवार–शनिवार 11 AM से 7 PM तक केवल Admin booking कर सकता है।'); return
+    try:
+        all_b=q('court_bookings_public').eq('booking_date',str(d)).execute().data or []
+        all_blocks=q('court_blocks').lte('start_date',str(d)).gte('end_date',str(d)).execute().data or []
+        monthly_res=q('monthly_reservations_public').lte('start_date',str(d)).gte('end_date',str(d)).execute().data or []
+    except Exception as e: st.error(str(e)); return
+    available=[]
+    for court in COURTS:
+        blocked=any(x['court']==court for x in all_blocks)
+        reserved=any(x['court']==court and str(d) not in [str(xd) for xd in (x.get('released_dates') or [])] for x in monthly_res)
+        occupied=any(x['court']==court and x['start_time']==start.strftime('%H:%M:%S') and x['status'] not in ('cancelled','no_show') for x in all_b)
+        if not blocked and not occupied and (admin or not reserved): available.append(court)
+    if not available:
+        st.warning('इस समय कोई Court Available नहीं है।')
+        if not admin and st.button('Waiting List में नाम जोड़ें'):
+            try:
+                db().table('waitlist').insert({'member_id':u['id'],'customer_name':u.get('full_name','Member'),'booking_date':str(d),'start_time':start.strftime('%H:%M:%S'),'court_preference':'Any'}).execute()
+                st.success('आप Waiting List में जुड़ गए हैं। Admin इसे देख सकेगा।')
+            except Exception as e: st.error(str(e))
+        return
+    chosen_courts=st.multiselect('Court चुनें (Court Membership में multiple courts चुन सकते हैं)',available,default=[available[0]])
+    if not admin and u.get('account_type')=='Monthly Membership':
+        st.info('Monthly Membership में Admin ही court allocate करेगा। कृपया reception पर संपर्क करें।'); return
+    typ= u.get('account_type','Pay & Play') if not admin else st.selectbox('Booking Type',['Pay & Play','Court Membership','Monthly Membership','Admin / Special'])
+    member_name=u.get('full_name','') if not admin else st.text_input('Customer / Member Name')
+    member_id=u.get('id') if not admin else None
+    rate=250.0
+    if admin:
+        rate=float(st.number_input('Rate per court/hour (₹)',min_value=0.0,value=250.0,step=10.0))
+    else:
+        try:
+            setting=q('settings').eq('key','pay_play_rate').single().execute().data
+            rate=float(setting['value']) if setting else 250.0
+        except: rate=250.0
+    redeem_coins=False
+    if not admin and typ=='Pay & Play' and int(u.get('ace_coins') or 0)>=250:
+        redeem_coins=st.checkbox('250 ACE Coins इस्तेमाल करके 1 Court Hour free लें (हर selected court के लिए 250 coins)')
+    total=(0 if redeem_coins else rate)*len(chosen_courts)
+    st.write(f'कुल Courts: **{len(chosen_courts)}** | कुल राशि: **{money(total)}**')
+    pay_mode=st.selectbox('Payment Mode',['Cash / At Academy','Online (Gateway बाद में जोड़ेंगे)'])
+    if st.button('Confirm Booking',use_container_width=True):
+        if not chosen_courts: st.error('कम-से-कम एक court चुनें।'); return
+        if not admin and typ=='Court Membership' and int(u.get('court_hours_balance') or 0)<len(chosen_courts): st.error('आपके पास चुने गए Courts के लिए पर्याप्त hours नहीं हैं।'); return
+        if redeem_coins and int(u.get('ace_coins') or 0)<250*len(chosen_courts): st.error('इतने Courts के लिए पर्याप्त ACE Coins नहीं हैं।'); return
+        if pay_mode.startswith('Online'): st.warning('Online payment gateway अभी configure नहीं है। Cash / At Academy चुनें या Admin से संपर्क करें।'); return
+        try:
+            for court in chosen_courts:
+                booking_type = 'ACE Coins' if (not admin and typ=='Pay & Play' and redeem_coins) else typ
+                booking_amount = 0 if booking_type=='ACE Coins' or typ=='Court Membership' else rate
+                payload={'member_id':member_id,'customer_name':member_name,'booking_date':str(d),'start_time':start.strftime('%H:%M:%S'),'end_time':end.strftime('%H:%M:%S'),'court':court,'booking_type':booking_type,'amount':booking_amount,'payment_status':'pending' if booking_amount>0 else 'paid','status':'booked','created_by':u['id']}
+                created=db().table('bookings').insert(payload).execute().data[0]
+                if booking_amount>0:
+                    db().table('payments').insert({'booking_id':created['id'],'member_id':member_id,'amount':booking_amount,'payment_mode':'cash_pending','payment_status':'pending','description':f'{court} booking {d}'}).execute()
+            log_action('booking_created',f'{d} {chosen_courts} {chosen}')
+            st.success('Booking save हो गई। Cash payment Admin confirm करेगा। Court Membership hours / Coin redemption database में deduct होंगे।')
+            st.rerun()
+        except Exception as e: st.error('Booking save नहीं हुई: '+str(e)[:180])
+
+
+def admin_tools():
+    st.subheader('Admin Controls')
+    tabs=st.tabs(['Court Block / Unblock','Member Management','Bookings & Status','Rates & Reports','Refunds / Waitlist','Activity Log'])
+    with tabs[0]:
+        st.markdown('#### Court Block / Unblock')
+        court=st.selectbox('Court',COURTS); sd=st.date_input('Start Date',date.today(),key='block_start'); ed=st.date_input('End Date',date.today(),key='block_end')
+        reason=st.text_input('Reason (optional)')
+        if st.button('Block Court'):
+            if ed<sd: st.error('End date, Start date से पहले नहीं हो सकती।')
+            else:
+                try: db().table('court_blocks').insert({'court':court,'start_date':str(sd),'end_date':str(ed),'reason':reason,'created_by':current_user()['id']}).execute(); log_action('court_blocked',f'{court} {sd}-{ed}'); st.success('Court Block कर दिया गया।')
+                except Exception as e: st.error(str(e))
+        st.markdown('#### Monthly Member Court Reservation')
+        try:
+            members=q('profiles').select('*').eq('account_type','Monthly Membership').execute().data or []
+            if members:
+                mopts={f"{m.get('full_name')} | {m.get('member_code') or m.get('mobile')}":m for m in members}
+                msel=st.selectbox('Monthly Member',list(mopts),key='monthly_member_pick'); mm=mopts[msel]
+                rcourt=st.selectbox('Reserved Court',COURTS,key='monthly_res_court')
+                rs=st.date_input('Reservation Start',date.today(),key='monthly_res_start')
+                re=st.date_input('Reservation End',date.today()+timedelta(days=29),key='monthly_res_end')
+                if st.button('Save Monthly Court Reservation'):
+                    if re<rs: st.error('End date गलत है।')
+                    else:
+                        db().table('monthly_reservations').insert({'member_id':mm['id'],'court':rcourt,'start_date':str(rs),'end_date':str(re),'created_by':current_user()['id']}).execute()
+                        log_action('monthly_court_reserved',f"{mm['id']} {rcourt} {rs}-{re}"); st.success(f'{rcourt} इस Monthly Member के लिए reserve हो गया।')
+                resv=q('monthly_reservations').gte('end_date',str(date.today())).execute().data or []
+                if resv:
+                    st.dataframe(pd.DataFrame(resv),use_container_width=True,hide_index=True)
+                    rid=st.selectbox('Reservation to release/edit', [x['id'] for x in resv],key='release_res_id')
+                    rdate=st.date_input('इस तारीख को दूसरों के लिए Available करें',date.today(),key='release_res_date')
+                    if st.button('Release Court for This Date'):
+                        rr=next(x for x in resv if x['id']==rid)
+                        dates=[str(x) for x in (rr.get('released_dates') or [])]
+                        if str(rdate) not in dates: dates.append(str(rdate))
+                        db().table('monthly_reservations').update({'released_dates':dates}).eq('id',rid).execute()
+                        log_action('monthly_reservation_released',f"{rr['court']} {rdate}"); st.success('इस दिन Court available कर दिया गया।')
+            else: st.info('पहले Monthly Member का account बनाएं।')
+        except Exception as e: st.caption('Monthly reservation table उपलब्ध होने पर controls दिखेंगे: '+str(e)[:150])
+        st.markdown('#### Active / Future Blocks')
+        try:
+            blocks=q('court_blocks').gte('end_date',str(date.today())).order('start_date').execute().data or []
+            if blocks:
+                st.dataframe(pd.DataFrame(blocks),use_container_width=True,hide_index=True)
+                bid=st.selectbox('Unblock record ID',[x['id'] for x in blocks])
+                if st.button('Unblock Selected'):
+                    db().table('court_blocks').delete().eq('id',bid).execute(); log_action('court_unblocked',str(bid)); st.success('Unblocked'); st.rerun()
+        except Exception as e: st.warning(str(e))
+    with tabs[1]:
+        st.markdown('#### Member Search / Update')
+        term=st.text_input('Member ID, नाम या Mobile से खोजें')
+        if st.button('Search Member'):
+            try:
+                data=q('profiles').or_(f'member_code.ilike.%{term}%,full_name.ilike.%{term}%,mobile.ilike.%{term}%').execute().data or []
+                st.session_state.search_members=data
+            except Exception as e: st.error(str(e))
+        matches=st.session_state.get('search_members',[])
+        if matches:
+            options={f"{x.get('full_name')} | {x.get('member_code')} | {x.get('mobile')}":x for x in matches}
+            sel=st.selectbox('Member',list(options)); m=options[sel]
+            new_hours=st.number_input('Court Hours Balance',min_value=0,value=int(m.get('court_hours_balance') or 0))
+            new_coins=st.number_input('ACE Coins',min_value=0,value=int(m.get('ace_coins') or 0))
+            active=st.checkbox('Account Active',value=bool(m.get('is_active',True)))
+            expiry=st.date_input('Membership Expiry',value=date.fromisoformat(m['membership_expiry']) if m.get('membership_expiry') else date.today())
+            if st.button('Save Member Changes'):
+                db().table('profiles').update({'court_hours_balance':new_hours,'ace_coins':new_coins,'is_active':active,'membership_expiry':str(expiry)}).eq('id',m['id']).execute(); log_action('member_adjusted',m['id']); st.success('Member updated')
+        st.caption('Bonus hours/coins का reason hour_ledger / coin_ledger में audit के लिए दर्ज करें।')
+    with tabs[2]:
+        st.markdown('#### Booking Management')
+        bd=st.date_input('Booking Date Filter',date.today(),key='book_filter')
+        try:
+            bs=q('bookings').eq('booking_date',str(bd)).order('start_time').execute().data or []
+            if bs:
+                st.dataframe(pd.DataFrame(bs),use_container_width=True,hide_index=True)
+                ids={f"#{x['id']} {x['court']} {x['start_time']} {x['customer_name']} [{x['status']}]":x for x in bs}
+                pick=st.selectbox('Select Booking',list(ids)); b=ids[pick]
+                status=st.selectbox('New Status',['booked','completed','cancelled','no_show'],index=['booked','completed','cancelled','no_show'].index(b['status']) if b['status'] in ['booked','completed','cancelled','no_show'] else 0)
+                if st.button('Update Booking Status'):
+                    db().table('bookings').update({'status':status}).eq('id',b['id']).execute(); log_action('booking_status_changed',f"{b['id']} -> {status}"); st.success('Status updated'); st.rerun()
+            else: st.info('इस तारीख की booking नहीं है।')
+            st.markdown('#### Pending Cash Payments')
+            pending=q('payments').eq('payment_status','pending').order('created_at').limit(100).execute().data or []
+            if pending:
+                pmap={f"#{x['id']} {x.get('description')} {money(x.get('amount'))}":x for x in pending}
+                psel=st.selectbox('Payment to confirm',list(pmap),key='payment_pick'); pp=pmap[psel]
+                if st.button('Mark Payment Paid'):
+                    db().table('payments').update({'payment_status':'paid','payment_mode':'cash'}).eq('id',pp['id']).execute()
+                    db().table('bookings').update({'payment_status':'paid'}).eq('id',pp['booking_id']).execute()
+                    log_action('payment_marked_paid',str(pp['id'])); st.success('Payment marked paid; eligible Pay & Play coins credited.'); st.rerun()
+        except Exception as e: st.warning(str(e))
+    with tabs[3]:
+        st.markdown('#### Rates')
+        try: current=float(q('settings').eq('key','pay_play_rate').single().execute().data['value'])
+        except: current=250.0
+        rate=st.number_input('Pay & Play Rate per hour (₹)',min_value=0.0,value=current,step=10.0)
+        coins=st.number_input('ACE Coins per ₹250 paid hour',min_value=0,value=50)
+        if st.button('Save Rates'):
+            db().table('settings').upsert({'key':'pay_play_rate','value':str(rate)}).execute(); db().table('settings').upsert({'key':'coins_per_250','value':str(coins)}).execute(); log_action('rates_updated',f'{rate}, coins {coins}'); st.success('Rates saved')
+        st.markdown('#### Daily Collection Report')
+        rd=st.date_input('Report Date',date.today(),key='report_date')
+        try:
+            ps=q('payments').gte('created_at',datetime.combine(rd,time.min).isoformat()).lt('created_at',datetime.combine(rd+timedelta(days=1),time.min).isoformat()).execute().data or []
+            paid=[x for x in ps if x.get('payment_status')=='paid']
+            st.metric('Confirmed Collection',money(sum(float(x.get('amount') or 0) for x in paid)))
+            if ps: st.dataframe(pd.DataFrame(ps),use_container_width=True,hide_index=True)
+        except Exception as e: st.warning(str(e))
+    with tabs[4]:
+        st.markdown('#### Refund Requests')
+        try:
+            refs=q('refund_requests').order('created_at',desc=True).limit(100).execute().data or []
+            if refs:
+                st.dataframe(pd.DataFrame(refs),use_container_width=True,hide_index=True)
+                rid=st.selectbox('Refund ID',[x['id'] for x in refs]); rstatus=st.selectbox('Refund Status',['requested','approved','rejected','refunded'])
+                if st.button('Update Refund'):
+                    db().table('refund_requests').update({'status':rstatus,'updated_by':current_user()['id']}).eq('id',rid).execute(); log_action('refund_updated',f'{rid} {rstatus}'); st.success('Updated')
+            else: st.info('कोई refund request नहीं।')
+        except Exception as e: st.caption('Refund table setup होने पर यहाँ दिखेगा।')
+        st.markdown('#### Waiting List')
+        try:
+            wl=q('waitlist').order('created_at',desc=True).limit(100).execute().data or []
+            if wl: st.dataframe(pd.DataFrame(wl),use_container_width=True,hide_index=True)
+            else: st.info('Waiting list खाली है।')
+        except: pass
+    with tabs[5]:
+        try:
+            logs=q('audit_logs').order('created_at',desc=True).limit(100).execute().data or []
+            if logs: st.dataframe(pd.DataFrame(logs),use_container_width=True,hide_index=True)
+            else: st.info('अभी कोई admin activity नहीं।')
+        except Exception as e: st.warning(str(e))
+
+
+def member_actions():
+    st.subheader('Membership & Coins')
+    u=current_user(); typ=u.get('account_type')
+    if typ=='Monthly Membership':
+        st.info('Monthly Membership: validity के दौरान रोज 1 घंटे का अधिकार। Reserved court Admin manage करेगा। Reception/Admin से daily court allot करवाएँ।')
+    elif typ=='Court Membership':
+        st.metric('Available Court Hours',u.get('court_hours_balance',0) or 0)
+        st.caption('हर एक घंटे की confirmed court booking पर 1 hour deduct होगा। एक साथ दो courts बुक करने पर 2 hours deduct होंगे।')
+        st.info('Custom package और special price Admin से प्राप्त करें।')
+    else:
+        st.metric('ACE Coins Balance',u.get('ace_coins',0) or 0)
+        st.caption('हर ₹250 paid Pay & Play hour पर 50 ACE Coins। 250 Coins = 1 free court hour. Coins इस्तेमाल/adjustment Admin controls के तहत होगा।')
+
+
+def main():
+    client=db()
+    if not client:
+        logo_header(); st.warning('Supabase अभी connect नहीं है। नीचे दिए setup steps पूरे करें।')
+        st.markdown('1. Supabase project बनाएँ।\n2. `supabase_setup.sql` को SQL Editor में पूरा Run करें।\n3. Streamlit Community Cloud → App → Settings → Secrets में `SUPABASE_URL` और `SUPABASE_ANON_KEY` डालें।\n4. Supabase Authentication में Email confirmations disable करें, क्योंकि इस app में email alias के जरिए Mobile/Member ID login है।\n5. पहला Admin Supabase Auth → Users में manually बनाएँ, फिर SQL Editor में `profiles` table पर उस user की `role` को `admin` करें।')
+        st.code('SUPABASE_URL = "https://YOUR-PROJECT.supabase.co"\nSUPABASE_ANON_KEY = "YOUR-ANON-PUBLIC-KEY"',language='toml')
+        return
+    if not current_user():
+        login_screen(); return
+    try:
+        fresh=q('profiles').select('*').eq('id',current_user()['id']).single().execute().data
+        st.session_state.user=fresh
+        if not fresh.get('is_active',True): st.error('आपका account Admin ने inactive किया है।'); sign_out(); return
+    except: pass
+    with st.sidebar:
+        st.image(str(APP_DIR/'assets'/'ace_logo.png'),width=125)
+        st.markdown('## ACE Academy')
+        st.write(current_user().get('full_name','Member'))
+        st.caption(current_user().get('role','member'))
+        if st.button('Logout',use_container_width=True): sign_out()
+        if is_admin():
+            page=st.radio('Menu',['Dashboard','Court Booking','Admin Controls'])
+        else:
+            page=st.radio('Menu',['My Dashboard','Book a Court','My Membership & Coins'])
+    if is_admin():
+        if page=='Dashboard': admin_dashboard()
+        elif page=='Court Booking': booking_page(admin=True)
+        else: admin_tools()
+    else:
+        if page=='My Dashboard': member_dashboard()
+        elif page=='Book a Court': booking_page(admin=False)
+        else: member_actions()
+
+if __name__=='__main__': main()
