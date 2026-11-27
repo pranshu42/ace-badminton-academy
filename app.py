@@ -4,6 +4,7 @@ from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 from pathlib import Path
 import pandas as pd
+import time as time_module
 from streamlit_cookies_controller import CookieController
 
 APP_DIR = Path(__file__).parent
@@ -113,9 +114,16 @@ def restore_login_from_cookie():
         return True
     try:
         cookies = cookie_manager()
-        # Read cookies from the browser; controller initializes on first page load.
-        access_token = cookies.get('ace_access_token')
-        refresh_token = cookies.get('ace_refresh_token')
+        # The browser component loads asynchronously. Force its initial read,
+        # then briefly wait and read again before deciding that no cookie exists.
+        all_cookies = cookies.getAll()
+        if all_cookies is None:
+            time_module.sleep(1)
+            all_cookies = cookies.getAll()
+        if not isinstance(all_cookies, dict):
+            return False
+        access_token = all_cookies.get('ace_access_token')
+        refresh_token = all_cookies.get('ace_refresh_token')
         if not access_token or not refresh_token:
             return False
         client = db()
@@ -584,6 +592,8 @@ def main():
         st.code('SUPABASE_URL = "https://YOUR-PROJECT.supabase.co"\nSUPABASE_ANON_KEY = "YOUR-ANON-PUBLIC-KEY"',language='toml')
         return
     if not current_user():
+        # Mount the browser cookie component before attempting session restore.
+        cookie_manager()
         restore_login_from_cookie()
     if not current_user():
         login_screen(); return
