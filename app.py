@@ -4,7 +4,6 @@ from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 from pathlib import Path
 import pandas as pd
-import time as time_module
 from streamlit_cookies_controller import CookieController
 
 APP_DIR = Path(__file__).parent
@@ -114,12 +113,12 @@ def restore_login_from_cookie():
         return True
     try:
         cookies = cookie_manager()
-        # The browser component loads asynchronously. Force its initial read,
-        # then briefly wait and read again before deciding that no cookie exists.
+        # CookieController is a Streamlit component: on its first render the
+        # browser value can be None. Do not show the login form yet; let the
+        # component finish loading and trigger its normal Streamlit rerun.
         all_cookies = cookies.getAll()
         if all_cookies is None:
-            time_module.sleep(1)
-            all_cookies = cookies.getAll()
+            return None
         if not isinstance(all_cookies, dict):
             return False
         access_token = all_cookies.get('ace_access_token')
@@ -140,8 +139,10 @@ def restore_login_from_cookie():
         profile = client.table('profiles').select('*').eq('id', user.id).single().execute().data
         st.session_state.user = profile
         return True
-    except Exception:
-        clear_auth_cookies()
+    except Exception as e:
+        # Keep stored cookies on temporary network/profile errors so a transient
+        # failure does not permanently sign the user out.
+        st.warning(f'पिछला Login Session restore नहीं हो पाया: {str(e)[:180]}')
         return False
 
 
@@ -592,9 +593,12 @@ def main():
         st.code('SUPABASE_URL = "https://YOUR-PROJECT.supabase.co"\nSUPABASE_ANON_KEY = "YOUR-ANON-PUBLIC-KEY"',language='toml')
         return
     if not current_user():
-        # Mount the browser cookie component before attempting session restore.
+        # Mount/read the browser cookie component before attempting restore.
         cookie_manager()
-        restore_login_from_cookie()
+        restored = restore_login_from_cookie()
+        if restored is None:
+            st.info('आपका Login Session जाँचा जा रहा है…')
+            st.stop()
     if not current_user():
         login_screen(); return
     try:
